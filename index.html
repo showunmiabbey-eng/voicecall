@@ -1,38 +1,39 @@
-<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Voice Call</title>
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Group Voice Call</title>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<style>body{font-family:sans-serif;text-align:center;padding:30px}button{padding:15px 25px;margin:10px;font-size:18px}input{padding:12px;font-size:18px;width:80%}</style></head>
-<body><h2>Voice Call</h2><p id="s">Enter same room name on both phones</p>
-<input id="room" value="room1"><br>
-<button onclick="start(true)">📞 Call</button>
-<button onclick="start(false)">✅ Answer</button>
-<button onclick="location.reload()">❌ End</button>
-<audio id="remote" autoplay></audio>
+<style>body{font-family:sans-serif;text-align:center;padding:30px;background:#f5f7fb}button{padding:15px 25px;margin:10px;font-size:18px;border:0;border-radius:12px;background:#2563eb;color:#fff}input{padding:12px;font-size:18px;width:80%;margin:6px;border-radius:10px;border:1px solid #ccc}</style></head>
+<body><h2>🎙️ Group Voice Call</h2><p id="s">Enter your name and same room on all phones</p>
+<input id="name" placeholder="Your name"><br><input id="room" value="room1"><br>
+<button onclick="join()">Join Call</button><button onclick="location.reload()" style="background:#dc2626">End</button>
+<div id="people"></div><div id="audios"></div>
 <script>
 firebase.initializeApp({apiKey:"AIzaSyCVa32eCT_pXrWOp-8GjjBrVd3pr3ys3Mw",authDomain:"voicecall-6bde3.firebaseapp.com",databaseURL:"https://voicecall-6bde3-default-rtdb.firebaseio.com",projectId:"voicecall-6bde3",storageBucket:"voicecall-6bde3.firebasestorage.app",messagingSenderId:"764258375069",appId:"1:764258375069:web:e837f1bf27d70f1a54cb74"});
-const db=firebase.database();let pc;
-async function start(caller){
- const ref=db.ref("rooms/"+document.getElementById("room").value);
- if(caller)await ref.remove();
- const stream=await navigator.mediaDevices.getUserMedia({audio:true});
- pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
+const db=firebase.database(),myId=Math.random().toString(36).slice(2,9),pcs={};let stream,roomRef;
+async function join(){
+ stream=await navigator.mediaDevices.getUserMedia({audio:true});
+ roomRef=db.ref("groupRooms/"+document.getElementById("room").value);
+ const me=roomRef.child("peers/"+myId);
+ await me.set({name:document.getElementById("name").value||"Guest"});me.onDisconnect().remove();
+ document.getElementById("s").innerText="Joined ✅ Waiting for people...";
+ roomRef.child("peers").on("value",s=>{let h="<h3>People in room:</h3>";s.forEach(p=>h+="<p>👤 "+p.val().name+"</p>");document.getElementById("people").innerHTML=h;});
+ roomRef.child("peers").on("child_added",async s=>{
+  if(s.key===myId||pcs[s.key])return;
+  if(myId>s.key)makePeer(s.key,true);
+ });
+ roomRef.child("signals/"+myId).on("child_added",async s=>{
+  const m=s.val();s.ref.remove();
+  if(m.type==="offer"){const pc=makePeer(m.from,false);await pc.setRemoteDescription(m.data);const a=await pc.createAnswer();await pc.setLocalDescription(a);send(m.from,"answer",{type:a.type,sdp:a.sdp});}
+  else if(m.type==="answer"&&pcs[m.from])await pcs[m.from].setRemoteDescription(m.data);
+  else if(m.type==="candidate"&&pcs[m.from])pcs[m.from].addIceCandidate(m.data).catch(()=>{});
+ });
+}
+function send(to,type,data){roomRef.child("signals/"+to).push({from:myId,type,data});}
+function makePeer(id,caller){
+ const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});pcs[id]=pc;
  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
- pc.ontrack=e=>{document.getElementById("remote").srcObject=e.streams[0];document.getElementById("s").innerText="Connected 🔊";};
- pc.onicecandidate=e=>{if(e.candidate)ref.child(caller?"callerCandidates":"calleeCandidates").push(e.candidate.toJSON());};
- if(caller){
-  const offer=await pc.createOffer();await pc.setLocalDescription(offer);
-  await ref.child("offer").set({type:offer.type,sdp:offer.sdp});
-  document.getElementById("s").innerText="Calling... wait for answer";
-  ref.child("answer").on("value",async s=>{if(s.val()&&!pc.currentRemoteDescription)await pc.setRemoteDescription(s.val());});
-  ref.child("calleeCandidates").on("child_added",s=>pc.addIceCandidate(s.val()).catch(()=>{}));
- }else{
-  const snap=await ref.child("offer").once("value");
-  if(!snap.val()){alert("No call yet. Caller must tap Call first.");return;}
-  await pc.setRemoteDescription(snap.val());
-  const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
-  await ref.child("answer").set({type:ans.type,sdp:ans.sdp});
-  document.getElementById("s").innerText="Answering...";
-  ref.child("callerCandidates").on("child_added",s=>pc.addIceCandidate(s.val()).catch(()=>{}));
- }
+ pc.onicecandidate=e=>{if(e.candidate)send(id,"candidate",e.candidate.toJSON());};
+ pc.ontrack=e=>{let a=document.createElement("audio");a.autoplay=true;a.srcObject=e.streams[0];document.getElementById("audios").appendChild(a);document.getElementById("s").innerText="Connected 🔊 Group call";};
+ if(caller)(async()=>{const o=await pc.createOffer();await pc.setLocalDescription(o);send(id,"offer",{type:o.type,sdp:o.sdp});})();
+ return pc;
 }
 </script></body></html>
