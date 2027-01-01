@@ -8,31 +8,37 @@
 <div id="people"></div><div id="audios"></div>
 <script>
 firebase.initializeApp({apiKey:"AIzaSyCVa32eCT_pXrWOp-8GjjBrVd3pr3ys3Mw",authDomain:"voicecall-6bde3.firebaseapp.com",databaseURL:"https://voicecall-6bde3-default-rtdb.firebaseio.com",projectId:"voicecall-6bde3",storageBucket:"voicecall-6bde3.firebasestorage.app",messagingSenderId:"764258375069",appId:"1:764258375069:web:e837f1bf27d70f1a54cb74"});
-const db=firebase.database(),myId=Math.random().toString(36).slice(2,9),pcs={};let stream,roomRef;
+const db=firebase.database(),myId=Date.now().toString(36)+Math.random().toString(36).slice(2,10),pcs={},pending={};let stream,roomRef,joined=false,myName="";
 async function join(){
+ if(joined)return;joined=true;
  stream=await navigator.mediaDevices.getUserMedia({audio:true});
- roomRef=db.ref("groupRooms/"+document.getElementById("room").value);
- const me=roomRef.child("peers/"+myId);
- await me.set({name:document.getElementById("name").value||"Guest"});me.onDisconnect().remove();
- document.getElementById("s").innerText="Joined ✅ Waiting for people...";
- roomRef.child("peers").on("value",s=>{let h="<h3>People in room:</h3>";s.forEach(p=>h+="<p>👤 "+p.val().name+"</p>");document.getElementById("people").innerHTML=h;});
- roomRef.child("peers").on("child_added",async s=>{
-  if(s.key===myId||pcs[s.key])return;
-  if(myId>s.key)makePeer(s.key,true);
+ roomRef=db.ref("groupRooms/"+document.getElementById("room").value.trim());
+ myName=document.getElementById("name").value.trim()||"Guest";
+ roomRef.child("peers").on("value",s=>{
+  let h="<h3>People in room:</h3><p>👤 "+myName+" (you)</p>";
+  s.forEach(p=>{if(p.key===myId)return;h+="<p>👤 "+p.val().name+"</p>";if(!pcs[p.key]&&myId>p.key)makePeer(p.key,true);});
+  document.getElementById("people").innerHTML=h;
  });
  roomRef.child("signals/"+myId).on("child_added",async s=>{
   const m=s.val();s.ref.remove();
-  if(m.type==="offer"){const pc=makePeer(m.from,false);await pc.setRemoteDescription(m.data);const a=await pc.createAnswer();await pc.setLocalDescription(a);send(m.from,"answer",{type:a.type,sdp:a.sdp});}
-  else if(m.type==="answer"&&pcs[m.from])await pcs[m.from].setRemoteDescription(m.data);
-  else if(m.type==="candidate"&&pcs[m.from])pcs[m.from].addIceCandidate(m.data).catch(()=>{});
+  try{
+   if(m.type==="offer"){const pc=pcs[m.from]||makePeer(m.from,false);await pc.setRemoteDescription(m.data);for(const c of pending[m.from]||[])await pc.addIceCandidate(c).catch(()=>{});pending[m.from]=[];const a=await pc.createAnswer();await pc.setLocalDescription(a);send(m.from,"answer",{type:a.type,sdp:a.sdp});}
+   else if(m.type==="answer"&&pcs[m.from]){await pcs[m.from].setRemoteDescription(m.data);for(const c of pending[m.from]||[])await pcs[m.from].addIceCandidate(c).catch(()=>{});pending[m.from]=[];}
+   else if(m.type==="candidate"){if(pcs[m.from]&&pcs[m.from].remoteDescription)await pcs[m.from].addIceCandidate(m.data).catch(()=>{});else(pending[m.from]=pending[m.from]||[]).push(m.data);}
+  }catch(e){console.log(e)}
  });
+ const me=roomRef.child("peers/"+myId);
+ me.onDisconnect().remove();
+ await me.set({name:myName,t:Date.now()});
+ setInterval(()=>me.set({name:myName,t:Date.now()}),3000);
+ document.getElementById("s").innerText="Joined ✅ Waiting for people...";
 }
 function send(to,type,data){roomRef.child("signals/"+to).push({from:myId,type,data});}
 function makePeer(id,caller){
  const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});pcs[id]=pc;
  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
  pc.onicecandidate=e=>{if(e.candidate)send(id,"candidate",e.candidate.toJSON());};
- pc.ontrack=e=>{let a=document.createElement("audio");a.autoplay=true;a.srcObject=e.streams[0];document.getElementById("audios").appendChild(a);document.getElementById("s").innerText="Connected 🔊 Group call";};
+ pc.ontrack=e=>{let a=document.createElement("audio");a.autoplay=true;a.playsInline=true;a.srcObject=e.streams[0];document.getElementById("audios").appendChild(a);a.play().catch(()=>{});document.getElementById("s").innerText="Connected 🔊 Group call";};
  if(caller)(async()=>{const o=await pc.createOffer();await pc.setLocalDescription(o);send(id,"offer",{type:o.type,sdp:o.sdp});})();
  return pc;
 }
