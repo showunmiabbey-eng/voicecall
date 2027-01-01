@@ -1,17 +1,19 @@
 <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Group Voice Call</title>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<style>body{font-family:sans-serif;text-align:center;padding:30px;background:#f5f7fb}button{padding:15px 25px;margin:10px;font-size:18px;border:0;border-radius:12px;background:#2563eb;color:#fff}input{padding:12px;font-size:18px;width:80%;margin:6px;border-radius:10px;border:1px solid #ccc}</style></head>
+<style>body{font-family:sans-serif;text-align:center;padding:30px;background:#f5f7fb}button{padding:15px 25px;margin:10px;font-size:18px;border:0;border-radius:12px;background:#2563eb;color:#fff}input{padding:12px;font-size:18px;width:80%;margin:6px;border-radius:10px;border:1px solid #ccc}audio{width:90%;margin:5px}</style></head>
 <body><h2>🎙️ Group Voice Call</h2><p id="s">Enter your name and same room on all phones</p>
 <input id="name" placeholder="Your name"><br><input id="room" value="room1"><br>
-<button onclick="join()">Join Call</button><button onclick="location.reload()" style="background:#dc2626">End</button>
+<button onclick="join()">Join Call</button><button onclick="location.reload()" style="background:#dc2626">End</button><br>
+<button onclick="playAll()" style="background:#16a34a">🔊 Tap to Hear</button>
 <div id="people"></div><div id="audios"></div>
 <script>
 firebase.initializeApp({apiKey:"AIzaSyCVa32eCT_pXrWOp-8GjjBrVd3pr3ys3Mw",authDomain:"voicecall-6bde3.firebaseapp.com",databaseURL:"https://voicecall-6bde3-default-rtdb.firebaseio.com",projectId:"voicecall-6bde3",storageBucket:"voicecall-6bde3.firebasestorage.app",messagingSenderId:"764258375069",appId:"1:764258375069:web:e837f1bf27d70f1a54cb74"});
 const db=firebase.database(),myId=Date.now().toString(36)+Math.random().toString(36).slice(2,10),pcs={},pending={};let stream,roomRef,joined=false,myName="";
+function playAll(){document.querySelectorAll("audio").forEach(a=>{a.muted=false;a.volume=1;a.play().catch(e=>alert("Play blocked: "+e.message))});}
 async function join(){
  if(joined)return;joined=true;
- stream=await navigator.mediaDevices.getUserMedia({audio:true});
+ stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
  roomRef=db.ref("groupRooms/"+document.getElementById("room").value.trim());
  myName=document.getElementById("name").value.trim()||"Guest";
  roomRef.child("peers").on("value",s=>{
@@ -31,14 +33,20 @@ async function join(){
  me.onDisconnect().remove();
  await me.set({name:myName,t:Date.now()});
  setInterval(()=>me.set({name:myName,t:Date.now()}),3000);
- document.getElementById("s").innerText="Joined ✅ Waiting for people...";
+ document.getElementById("s").innerText="Joined ✅ Mic on: "+stream.getAudioTracks()[0].label;
 }
 function send(to,type,data){roomRef.child("signals/"+to).push({from:myId,type,data});}
 function makePeer(id,caller){
- const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});pcs[id]=pc;
+ const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"},{urls:"turn:openrelay.metered.ca:80",username:"openrelayproject",credential:"openrelayproject"},{urls:"turn:openrelay.metered.ca:443",username:"openrelayproject",credential:"openrelayproject"}]});pcs[id]=pc;
  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
  pc.onicecandidate=e=>{if(e.candidate)send(id,"candidate",e.candidate.toJSON());};
- pc.ontrack=e=>{let a=document.createElement("audio");a.autoplay=true;a.playsInline=true;a.srcObject=e.streams[0];document.getElementById("audios").appendChild(a);a.play().catch(()=>{});document.getElementById("s").innerText="Connected 🔊 Group call";};
+ pc.onconnectionstatechange=()=>{document.getElementById("s").innerText="Status: "+pc.connectionState;};
+ pc.ontrack=e=>{
+  let a=document.getElementById("a-"+id);
+  if(!a){a=document.createElement("audio");a.id="a-"+id;a.controls=true;a.autoplay=true;a.playsInline=true;document.getElementById("audios").appendChild(a);}
+  a.srcObject=e.streams[0];a.muted=false;a.volume=1;a.play().catch(()=>{});
+  document.getElementById("s").innerText="Connected 🔊 Tap green button if no sound";
+ };
  if(caller)(async()=>{const o=await pc.createOffer();await pc.setLocalDescription(o);send(id,"offer",{type:o.type,sdp:o.sdp});})();
  return pc;
 }
